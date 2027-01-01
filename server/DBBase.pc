@@ -13,6 +13,11 @@
 #define PWD_LEN        1025
 #define DBSTR_LEN      1025
 
+/* Buffer size for a NUMBER fetched as a string. ORACLE silently cuts off
+   digits that do not fit, so leave room for the longest values: about 126
+   digits for 1E125 and 170 decimal places for 40 digits near 1E-130. */
+#define NUMBER_STR_LEN 200
+
 /*
 * Use the precompiler typedef'ing capability to create
 * null-terminated strings for the authentication host
@@ -439,9 +444,23 @@ sql_error:
     return 0;
 }
 
+/* ORACLE omits the zero before the decimal point (".5", "-.5").
+   Trim the blank padding and add the zero. The buffer must have room
+   for one more character than the padded string. */
+static void add_leading_zero(char* str)
+{
+    size_t len = strlen(str);
+    while (len > 0 && str[len - 1] == ' ') str[--len] = '\0';
+    char* digits = str[0] == '-' ? str + 1 : str;
+    if (*digits == '.') {
+        memmove(digits + 1, digits, strlen(digits) + 1);
+        *digits = '0';
+    }
+}
+
 int process_select_list(OutputWriter& writer, char** bindvars, SQLDA* bind_dp, SQLDA* select_dp)
 {
-    int i, j, n, null_ok, precision, scale;
+    int i, null_ok;
 
     if (strncasecmp(dyn_statement, "SELECT", 6) != 0)
     {
@@ -487,9 +506,6 @@ sql_error:
 
     /* Allocate storage for each select-list item.
   
-       SQLNumberPrecV6() is used to extract precision and scale
-       from the length (select_dp->L[i]).
-
        sqlcolumnNullCheck() is used to reset the high-order bit of
        the datatype and to check whether the column
        is NOT NULL.
@@ -497,11 +513,8 @@ sql_error:
        CHAR    datatypes have length, but zero precision and
                scale.  The length is defined at CREATE time.
 
-       NUMBER  datatypes have precision and scale only if
-               defined at CREATE time.  If the column
-               definition was just NUMBER, the precision
-               and scale are zero, and you must allocate
-               the required maximum length.
+       NUMBER  datatypes are converted to a character string by
+               ORACLE so that no digits are lost.
 
        DATE    datatypes return a length of 7 if the default
                format is used.  This should be increased to
@@ -521,6 +534,7 @@ sql_error:
        */
     
     std::vector<std::string> headers;
+    std::vector<bool> is_number(select_dp->F, false);
     for (i = 0; i < select_dp->F; i++)
     {
         /* Turn off high-order bit of datatype (in this example,
@@ -536,20 +550,11 @@ sql_error:
                 select_dp->L[i] = 256;
                 select_dp->V[i] = (char *) realloc(select_dp->V[i], select_dp->L[i] + 1);
                 break;
-            case  2 : /* NUMBER datatype: use SQLNumberPrecV6() to
-                         extract precision and scale. */
-                SQLNumberPrecV6( SQL_SINGLE_RCTX, 
-                      (unsigned int *)&(select_dp->L[i]), &precision, &scale);
-                      /* Allow for maximum size of NUMBER. */
-                if (precision == 0) precision = 40;
-                      /* Also allow for decimal point and
-                         possible sign. */
-                /* convert NUMBER datatype to FLOAT if scale > 0,
-                   INT otherwise. */
-                if (scale > 0)
-                    select_dp->L[i] = sizeof(float);
-                else
-                    select_dp->L[i] = sizeof(int);
+            case  2 : /* NUMBER datatype: fetch as a decimal string,
+                         because int and float cannot hold every value. */
+                is_number[i] = true;
+                select_dp->T[i] = 5;
+                select_dp->L[i] = NUMBER_STR_LEN;
                 break;
 
             case  8 : /* LONG datatype */
@@ -625,14 +630,6 @@ sql_error:
            for every datatype (RAW, LONG etc. are not resized above). */
         select_dp->V[i] = (char *) realloc(select_dp->V[i], select_dp->L[i] + 1);
 
-        /* Coerce the datatypes of NUMBERs to float or int depending on
-           the scale. */
-        if (select_dp->T[i] == 2)
-          if (scale > 0)
-             select_dp->T[i] = 4;  /* float */
-          else
-             select_dp->T[i] = 3;  /* int */
-
         /* The name is not null-terminated; C[i] holds its length. */
         headers.push_back(std::string(select_dp->S[i], select_dp->C[i]));
     }
@@ -644,6 +641,9 @@ sql_error:
     for (;;)
     {
         EXEC SQL AT DB_NAME FETCH C USING DESCRIPTOR select_dp;
+        for (i = 0; i < select_dp->F; i++) {
+            if (is_number[i] && *select_dp->I[i] >= 0) add_leading_zero(select_dp->V[i]);
+        }
         writer.processBody(select_dp);
     }
 
