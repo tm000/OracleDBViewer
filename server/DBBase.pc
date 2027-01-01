@@ -33,12 +33,13 @@ VARCHAR     db_string[DBSTR_LEN];
 EXEC SQL END DECLARE SECTION;
 
 
-/* Maximum number of select-list items or bind variables. */
-#define MAX_ITEMS         40
+/* Maximum number of select-list items or bind variables.
+   ORACLE allows 1000 columns, or 4096 if MAX_COLUMNS is EXTENDED. */
+#define MAX_ITEMS         4096
 
 /* Maximum lengths of the _names_ of the
    select-list items or indicator variables. */
-#define MAX_VNAME_LEN     30
+#define MAX_VNAME_LEN     128
 #define MAX_INAME_LEN     30
 
 /* Prototypes */
@@ -631,7 +632,7 @@ sql_error:
         select_dp->V[i] = (char *) realloc(select_dp->V[i], select_dp->L[i] + 1);
 
         /* The name is not null-terminated; C[i] holds its length. */
-        headers.push_back(std::string(select_dp->S[i], select_dp->C[i]));
+        headers.push_back(std::string(select_dp->S[i], std::min(select_dp->C[i], select_dp->M[i])));
     }
     writer.processColumnHeader(headers);
 
