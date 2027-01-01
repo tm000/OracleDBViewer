@@ -95,6 +95,9 @@ void JsonWriter::freezeJson() {
             }
             output << errors[i] << "\"";
         }
+    } else if (output.str().empty()) {
+        // statement without a result set (INSERT, CREATE etc.)
+        output << "{\"header\":[],\"body\":[";
     }
 
     output << "]}";

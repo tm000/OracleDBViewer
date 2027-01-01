@@ -8,9 +8,10 @@
 #include "output/OutputWriter.h"
 #include "util/StringUtil.h"
 
-#define UNAME_LEN      20
-#define PWD_LEN        11
-#define DBSTR_LEN      20
+/* Buffer sizes including the terminating null. */
+#define UNAME_LEN      129
+#define PWD_LEN        1025
+#define DBSTR_LEN      1025
 
 /*
 * Use the precompiler typedef'ing capability to create
@@ -64,8 +65,8 @@ EXEC SQL INCLUDE sqlda;
 EXEC SQL INCLUDE sqlca;
 
 EXEC SQL BEGIN DECLARE SECTION;
-    char    dyn_statement[1024];
-    EXEC SQL VAR dyn_statement IS STRING(1024);
+    char    dyn_statement[32768];
+    EXEC SQL VAR dyn_statement IS STRING(32768);
 EXEC SQL END DECLARE SECTION;
 
 /* Define a buffer to hold longjmp state info. */
@@ -76,12 +77,26 @@ int parse_flag = 0;
 
 int describe_flg = 0;
 
+/* Copy a null-terminated string into a VARCHAR buffer.
+   Returns false if it does not fit. */
+static bool copy_to_varchar(unsigned char* arr, size_t size, unsigned short& len, const char* src)
+{
+    const size_t n = strlen(src);
+    if (n >= size) return false;
+    memcpy(arr, src, n + 1);
+    len = (unsigned short)n;
+    return true;
+}
+
 int connect_open(OutputWriter& writer, const char* uname, const char* pswd, const char* dbname, const char* role)
 {
     /* Connect to ORACLE. */
-    username.len = strlen(strcpy((char *)username.arr, uname));
-    password.len = strlen(strcpy((char *)password.arr, pswd));
-    db_string.len = strlen(strcpy((char *)db_string.arr, dbname));
+    if (!copy_to_varchar(username.arr, sizeof(username.arr), username.len, uname)
+        || !copy_to_varchar(password.arr, sizeof(password.arr), password.len, pswd)
+        || !copy_to_varchar(db_string.arr, sizeof(db_string.arr), db_string.len, dbname)) {
+        writer.error("Username, password or database name is too long.");
+        return -1;
+    }
 
     EXEC SQL WHENEVER SQLERROR GOTO sql_error;
 
@@ -189,7 +204,7 @@ prepare_error:
         };
 
         /* Tell user how many rows processed. */
-        for (i = 0; i < 8; i++)
+        for (i = 0; i < (int)(sizeof(dml_commands) / sizeof(dml_commands[0])); i++)
         {
         if (strncasecmp(dyn_statement, dml_commands[i], 6) == 0)
         {
@@ -238,7 +253,12 @@ sql_error:
     /* Close the cursor. */
     EXEC SQL CLOSE C;
 
-    EXEC SQL COMMIT WORK;
+    EXEC SQL AT DB_NAME COMMIT WORK;
+    if (ret == 0 && sqlca.sqlcode < 0) {
+        /* e.g. violation of a deferred constraint */
+        sql_error(writer);
+        ret = -1;
+    }
 
     EXEC SQL WHENEVER SQLERROR DO sql_error(writer);
     return ret;
@@ -321,7 +341,11 @@ int get_dyn_statement(OutputWriter& writer, const char* sql, char *bindvars[])
         strcat(dyn_statement, "SELECT COLUMN_ID, COLUMN_NAME, NULLABLE, DATA_TYPE FROM SYS.ALL_TAB_COLS WHERE OWNER=UPPER(:OWNER) AND TABLE_NAME=UPPER(:TABLE_NAME) ORDER BY COLUMN_ID;");
         describe_flg = 1;
     } else {
-        strcat(dyn_statement, sql);
+        if (strlen(sql) >= sizeof(dyn_statement)) {
+            writer.error("SQL statement is too long. Maximum is %d bytes.", (int)sizeof(dyn_statement) - 1);
+            return -1;
+        }
+        strcpy(dyn_statement, sql);
         describe_flg = 0;
     }
 
@@ -499,7 +523,6 @@ sql_error:
     std::vector<std::string> headers;
     for (i = 0; i < select_dp->F; i++)
     {
-        char title[MAX_VNAME_LEN]; 
         /* Turn off high-order bit of datatype (in this example,
            it does not matter if the column is NOT NULL). */
         SQLColumnNullCheck (SQL_SINGLE_RCTX, (unsigned short *)&(select_dp->T[i]), 
@@ -598,9 +621,9 @@ sql_error:
                 select_dp->V[i] = (char *) realloc(select_dp->V[i], select_dp->L[i] + 1);  
         }
         
-        /* Copy to temporary buffer in case name is null-terminated */
-        memset(title, ' ', MAX_VNAME_LEN);
-        strncpy(title, select_dp->S[i], select_dp->C[i]);
+        /* Make sure the buffer holds the value and a terminating null
+           for every datatype (RAW, LONG etc. are not resized above). */
+        select_dp->V[i] = (char *) realloc(select_dp->V[i], select_dp->L[i] + 1);
 
         /* Coerce the datatypes of NUMBERs to float or int depending on
            the scale. */
@@ -610,7 +633,8 @@ sql_error:
           else
              select_dp->T[i] = 3;  /* int */
 
-        headers.push_back(title);
+        /* The name is not null-terminated; C[i] holds its length. */
+        headers.push_back(std::string(select_dp->S[i], select_dp->C[i]));
     }
     writer.processColumnHeader(headers);
 
@@ -644,51 +668,29 @@ void sql_error(OutputWriter& writer)
     }
 
     EXEC SQL WHENEVER SQLERROR CONTINUE;
-    EXEC SQL ROLLBACK WORK;
+    EXEC SQL AT DB_NAME ROLLBACK WORK;
 }
 
 DBBase::DBBase() {
 }
 DBBase::~DBBase() {
-    if (DBBase::isDBOpen) {
-        EXEC SQL COMMIT WORK RELEASE;
-    }
-    free(current.uname);
-    free(current.pswd);
-    free(current.dbname);
-    free(current.role);
+    disconnect();
 }
 
 int DBBase::connect(OutputWriter& writer, const char* uname, const char* pswd, const char* dbname, const char* role)
 {
     if (isDBOpen) {
-        if (strcmp(uname, current.uname) == 0 && strcmp(pswd, current.pswd) == 0
-            && strcmp(dbname, current.dbname) == 0 && strcmp(role, current.role) == 0) return 0;
+        if (current.uname == uname && current.pswd == pswd
+            && current.dbname == dbname && current.role == role) return 0;
         disconnect();
     }
 
-    if (connect_open(writer, uname, pswd, dbname, role) == 0) {
-        isDBOpen = true;
-        free(current.uname);
-        free(current.pswd);
-        free(current.dbname);
-        free(current.role);
-        current.uname = (char*)malloc(strlen(uname));
-        current.pswd = (char*)malloc(strlen(pswd));
-        current.dbname = (char*)malloc(strlen(dbname));
-        current.role = (char*)malloc(strlen(role));
-        strcpy(current.uname, uname);
-        strcpy(current.pswd, pswd);
-        strcpy(current.dbname, dbname);
-        strcpy(current.role, role);
-        printf("\nConnected to ORACLE as user: %s\n", username.arr);
-    }
+    /* connect_open() has already reported the error to the writer. */
+    if (connect_open(writer, uname, pswd, dbname, role) != 0) return -1;
 
-sql_error:
-    if (sqlca.sqlcode < 0) {
-        sql_error(writer);
-        return -1;
-    }
+    isDBOpen = true;
+    current = {uname, pswd, dbname, role};
+    printf("\nConnected to ORACLE as user: %s\n", username.arr);
     return 0;
 }
 
@@ -697,7 +699,7 @@ void DBBase::disconnect()
     if (!isDBOpen) return;
 
     EXEC SQL WHENEVER SQLERROR CONTINUE;
-    EXEC SQL COMMIT WORK RELEASE;
+    EXEC SQL AT DB_NAME COMMIT WORK RELEASE;
     isDBOpen = false;
 }
 
@@ -723,5 +725,5 @@ int DBBase::execute(OutputWriter& writer, const char* sql, ...) {
             break;
         }
     va_end(ap);
-    return executeSql(writer, current.uname, sql, bindvars);
+    return executeSql(writer, current.uname.c_str(), sql, bindvars);
 }
