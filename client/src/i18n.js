@@ -43,6 +43,8 @@ const resources = {
       "Delete confirm message": "Are you sure you want to delete this item?",
       "Failed to get table list": "Failed to get table list.",
       "Already exists": " already exists.",
+      "Rows processed": "{{rows}} row(s) processed.",
+      "Statement executed": "Statement executed.",
     },
   },
   ja: {
@@ -86,6 +88,8 @@ const resources = {
       "Already exists": "はすでに存在します。",
       "Select connection name": "接続名を選択してください。",
       "Enter SQL": "SQLを入力してください。",
+      "Rows processed": "{{rows}}行を処理しました。",
+      "Statement executed": "SQLを実行しました。",
     },
   },
 };

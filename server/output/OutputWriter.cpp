@@ -79,6 +79,10 @@ void JsonWriter::error(const std::string& msg, ...) {
     errors.push_back(str);
 }
 
+void JsonWriter::setRowCount(int count) {
+    row_count = count;
+}
+
 void JsonWriter::freezeJson() {
     if (json_freezed) {
         return;
@@ -100,7 +104,11 @@ void JsonWriter::freezeJson() {
         output << "{\"header\":[],\"body\":[";
     }
 
-    output << "]}";
+    output << "]";
+    if (errors.empty() && row_count >= 0) {
+        output << ",\"rowcount\":" << row_count;
+    }
+    output << "}";
     json_str = output.str();
     json_freezed = true;
 }

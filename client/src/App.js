@@ -1,7 +1,7 @@
 import './App.css';
 import { DataGrid } from '@mui/x-data-grid';
 import React, { useState, useRef, useEffect } from "react";
-import { FormControl, TextField, Button, InputLabel, Select, MenuItem } from '@mui/material';
+import { Alert, FormControl, TextField, Button, InputLabel, Select, MenuItem } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import MyTreeView from './MyTreeView';
 import MySplitter from './MySplitter';
@@ -15,6 +15,7 @@ function App(props) {
   const [schemas, setSchemas] = useState([]);
   const [schemasRefresh, setSchemasRefresh] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
   const coldata = [];
   const rowdata = [];
   const { t, i18n } = useTranslation();
@@ -112,6 +113,7 @@ function App(props) {
     setConnection(schemaName);
     setSql(querySql);
     setLoading(true);
+    setMessage('');
     const schema = schemas.find(s => s.name == schemaName);
     try {
       const response = await fetch(process.env.REACT_APP_API_URL, {
@@ -157,7 +159,13 @@ function App(props) {
       });
       setColumns(coldata);
       setRows(rowdata);
-      setTimeout(() => setColumnEventHandler(), 500);
+      if (coldata.length > 0) {
+        setTimeout(() => setColumnEventHandler(), 500);
+      } else if (resjson['rowcount'] !== undefined) {
+        setMessage(t("Rows processed", {rows: resjson['rowcount']}));
+      } else {
+        setMessage(t("Statement executed"));
+      }
       setLoading(false);
     } catch (e) {
       setLoading(false);
@@ -227,6 +235,7 @@ function App(props) {
           {t("execute")}
           </Button>
         </FormControl>
+        {message && <Alert severity="success" sx={{mb: 1}}>{message}</Alert>}
         <FormControl fullWidth sx={{mb: 1}}>
           <DataGrid rows={rows} columns={columns}/>
         </FormControl>
