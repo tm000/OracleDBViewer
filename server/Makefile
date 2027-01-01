@@ -53,7 +53,7 @@ PROC=$(ICSDKHOME)proc
 SO_EXT=.so
 I_SYM=-I
 
-CCINCLUDES= $(I_SYM)$(ICSDKHOME)include
+CCINCLUDES= $(I_SYM)$(ICSDKHOME)include $(I_SYM)/usr/local/include/cex/
 
 # Pre-compiler Flags.
 PRECOMPPUBH=$(ICSDKHOME)include
