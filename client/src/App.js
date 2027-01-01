@@ -1,7 +1,7 @@
 import './App.css';
 import { DataGrid } from '@mui/x-data-grid';
 import React, { useState, useRef, useEffect } from "react";
-import { FormControl, TextField, Button, InputLabel, Select, MenuItem } from '@mui/material';
+import { Alert, FormControl, TextField, Button, InputLabel, Select, MenuItem } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import MyTreeView from './MyTreeView';
 import MySplitter from './MySplitter';
@@ -15,6 +15,7 @@ function App(props) {
   const [schemas, setSchemas] = useState([]);
   const [schemasRefresh, setSchemasRefresh] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
   const coldata = [];
   const rowdata = [];
   const { t, i18n } = useTranslation();
@@ -99,24 +100,26 @@ function App(props) {
     }, 0);
   }
 
-  async function handleSubmit(e) {
-    e.preventDefault();
-    if (!connection || !connection.trim()) {
+  async function runQuery(querySql, schemaName) {
+    if (!schemaName || !schemaName.trim()) {
       alert(t("Select connection name"));
       return;
     }
-    if (!sql || !sql.trim()) {
+    if (!querySql || !querySql.trim()) {
       alert(t("Enter SQL"));
       return;
     }
 
+    setConnection(schemaName);
+    setSql(querySql);
     setLoading(true);
-    const schema = schemas.find(s => s.name == connection);
+    setMessage('');
+    const schema = schemas.find(s => s.name == schemaName);
     try {
       const response = await fetch(process.env.REACT_APP_API_URL, {
         method: 'POST',
         body: JSON.stringify({
-          sql: sql,
+          sql: querySql,
           username: schema.userid,
           password: schema.password,
           dbname: schema.dbname,
@@ -156,13 +159,24 @@ function App(props) {
       });
       setColumns(coldata);
       setRows(rowdata);
-      setTimeout(() => setColumnEventHandler(), 500);
+      if (coldata.length > 0) {
+        setTimeout(() => setColumnEventHandler(), 500);
+      } else if (resjson['rowcount'] !== undefined) {
+        setMessage(t("Rows processed", {rows: resjson['rowcount']}));
+      } else {
+        setMessage(t("Statement executed"));
+      }
       setLoading(false);
     } catch (e) {
       setLoading(false);
       alert(t("Execution failed on sql"));
       console.error(e);
     }
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    await runQuery(sql, connection);
   }
 
   function handleChange(e) {
@@ -194,7 +208,7 @@ function App(props) {
       </header>
       <nav className="App-nav">
         <MyTreeView schemas={schemas} updateSchema={s => {setSchemas(s); setSchemasRefresh(!schemasRefresh)}}
-                    appendSql={appendSql}/>
+                    appendSql={appendSql} executeTableQuery={runQuery}/>
       </nav>
       <MySplitter/>
       <main className="App-main">
@@ -221,6 +235,7 @@ function App(props) {
           {t("execute")}
           </Button>
         </FormControl>
+        {message && <Alert severity="success" sx={{mb: 1}}>{message}</Alert>}
         <FormControl fullWidth sx={{mb: 1}}>
           <DataGrid rows={rows} columns={columns}/>
         </FormControl>

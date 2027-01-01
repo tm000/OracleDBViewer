@@ -36,3 +36,8 @@
 
 # node.js
 node_modules/
+
+# Server build outputs
+/server/main
+/server/DBBase.cpp
+/server/DBBase.lis
