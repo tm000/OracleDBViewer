@@ -99,24 +99,25 @@ function App(props) {
     }, 0);
   }
 
-  async function handleSubmit(e) {
-    e.preventDefault();
-    if (!connection || !connection.trim()) {
+  async function runQuery(querySql, schemaName) {
+    if (!schemaName || !schemaName.trim()) {
       alert(t("Select connection name"));
       return;
     }
-    if (!sql || !sql.trim()) {
+    if (!querySql || !querySql.trim()) {
       alert(t("Enter SQL"));
       return;
     }
 
+    setConnection(schemaName);
+    setSql(querySql);
     setLoading(true);
-    const schema = schemas.find(s => s.name == connection);
+    const schema = schemas.find(s => s.name == schemaName);
     try {
       const response = await fetch(process.env.REACT_APP_API_URL, {
         method: 'POST',
         body: JSON.stringify({
-          sql: sql,
+          sql: querySql,
           username: schema.userid,
           password: schema.password,
           dbname: schema.dbname,
@@ -165,6 +166,11 @@ function App(props) {
     }
   }
 
+  async function handleSubmit(e) {
+    e.preventDefault();
+    await runQuery(sql, connection);
+  }
+
   function handleChange(e) {
     switch (e.target.id) {
       case 'sql':
@@ -194,7 +200,7 @@ function App(props) {
       </header>
       <nav className="App-nav">
         <MyTreeView schemas={schemas} updateSchema={s => {setSchemas(s); setSchemasRefresh(!schemasRefresh)}}
-                    appendSql={appendSql}/>
+                    appendSql={appendSql} executeTableQuery={runQuery}/>
       </nav>
       <MySplitter/>
       <main className="App-main">
